@@ -36,7 +36,7 @@
                 @apply grid gap-x-6 gap-y-1 px-5 py-2 sm:grid-cols-[5rem_minmax(0,1fr)];
             }
             .param {
-                @apply grid gap-x-2 gap-y-1 break-normal relative py-2 pl-2 pr-11 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
+                @apply grid gap-x-2 gap-y-1 break-normal relative border-b border-zinc-200 dark:border-zinc-700 py-2 pl-2 pr-11 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
             }
             .field {
                 @apply block w-full resize-none rounded-md border border-zinc-300 bg-white px-2 py-1 outline-none transition-colors [field-sizing:content] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus:border-blue-400;
@@ -184,16 +184,28 @@
         return field;
     }
     
-    /** @param {URLSearchParams} params */
-    function buildParams(params) {
-        let list = el("dl", "lines mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40");
-        for (const [index, [key, value]] of [...params].entries()) {
-            list.append(el("div", "param",
-                el("dt", "min-w-0 font-medium", buildParamField(index, "Name", key)),
-                el("dd", "min-w-0", buildParamField(index, "Value", value), buildRemoveButton(index)),
-            ));
-        }
-        return list;
+    /**
+     * @param {number} index
+     * @param {string} name
+     * @param {string} value
+     */
+    function buildParam(index, name, value) {
+        return el("div", "param",
+            el("dt", "min-w-0 font-medium", buildParamField(index, "Name", name)),
+            el("dd", "min-w-0", buildParamField(index, "Value", value), buildRemoveButton(index)),
+        );
+    }
+    
+    function buildAddButton() {
+        let button = el("button", "m-1 flex h-9 select-none items-center gap-1.5 rounded-md px-3 text-blue-600 outline-none transition-colors enabled:hover:bg-blue-100 focus-visible:ring-4 focus-visible:ring-blue-500/40 disabled:opacity-40 dark:text-blue-400 dark:enabled:hover:bg-blue-400/20");
+        button.type = "button";
+        button.innerHTML = `<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add param`;
+        button.addEventListener("click", () => {
+            urlInputBox.value = changeParams(urlInputBox.value.trim(), params => params.push("="));
+            render();
+            paramsList.lastElementChild.querySelector("textarea").focus();
+        });
+        return button;
     }
     
     // the rows stay in place, only their contents change
@@ -202,8 +214,9 @@
         cells[name] = el("div", "value min-h-5 break-all");
         output.append(el("div", "row", el("dt", "label", name), el("dd", "min-w-0", cells[name])));
     }
-    let paramsBox = el("div", "");
-    cells.query.after(paramsBox);
+    let paramsList = el("dl", "");
+    let addButton  = buildAddButton();
+    cells.query.after(el("div", "mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40", paramsList, addButton));
     
     /** @param {boolean} keepParams Leaves the param fields alone while one is being edited. */
     function render(keepParams = false) {
@@ -240,8 +253,10 @@
             cells[name].replaceChildren(content);
         }
         
+        addButton.disabled = !url;
         if (!keepParams) {
-            paramsBox.replaceChildren(...(url?.searchParams.size ? [buildParams(url.searchParams)] : []));
+            let params = [...(url?.searchParams ?? [])];
+            paramsList.replaceChildren(...params.map(([name, value], index) => buildParam(index, name, value)));
         }
         
     }
