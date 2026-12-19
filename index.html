@@ -36,7 +36,10 @@
                 @apply grid gap-x-6 gap-y-1 px-5 py-3 sm:grid-cols-[5rem_minmax(0,1fr)];
             }
             .param {
-                @apply grid gap-x-6 gap-y-0.5 break-normal relative py-2 pl-4 pr-12 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
+                @apply grid gap-x-2 gap-y-1 break-normal relative py-2 pl-2 pr-11 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
+            }
+            .field {
+                @apply block w-full resize-none rounded-md border border-zinc-300 bg-white px-2 py-1 outline-none transition-colors [field-sizing:content] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus:border-blue-400;
             }
             .label {
                 @apply text-zinc-500 dark:text-zinc-400;
@@ -116,14 +119,15 @@
     }
     
     /**
-     * Cuts one query param out of the URL text, leaving the rest as typed.
+     * Changes the query params inside the URL text, leaving the rest as typed.
      * @param {string} text
-     * @param {number} index Position in URLSearchParams, which skips empty parts ("a&&b").
+     * @param {(params: string[]) => void} change Gets the raw "name=value" parts, in the same
+     *     order as URLSearchParams, which skips empty ones ("a&&b").
      */
-    function withoutParam(text, index) {
+    function changeParams(text, change) {
         let [, base, query, hash] = text.replace(/[\t\r\n]/g, "").match(/^([^?#]*)\??([^#]*)(.*)$/);
         let params = query.split("&").filter(Boolean);
-        params.splice(index, 1);
+        change(params);
         return base + (params.length ? "?" + params.join("&") : "") + hash;
     }
     
@@ -138,14 +142,46 @@
     
     /** @param {number} index */
     function buildRemoveButton(index) {
-        let button = el("button", "group absolute right-1 top-0 flex size-9 items-center justify-center rounded-lg text-red-500 outline-none transition-colors hover:text-red-700 focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:text-red-400 dark:hover:text-red-300");
+        let button = el("button", "group absolute right-1 top-[5px] flex size-9 items-center justify-center rounded-lg text-red-500 outline-none transition-colors hover:text-red-700 focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:text-red-400 dark:hover:text-red-300");
         button.type = "button";
         button.title = "Remove";
         button.innerHTML = `<svg class="size-7 rounded-md p-1.5 transition-colors group-hover:bg-red-100 dark:group-hover:bg-red-400/20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
         button.addEventListener("click", () => {
-            replaceInput(withoutParam(urlInputBox.value.trim(), index));
+            replaceInput(changeParams(urlInputBox.value.trim(), params => params.splice(index, 1)));
         });
         return button;
+    }
+    
+    /**
+     * @param {number} index
+     * @param {"Name"|"Value"} part
+     * @param {string} text
+     */
+    function buildParamField(index, part, text) {
+        let field = el("textarea", "field value");
+        field.rows       = 1;
+        field.value      = text;
+        field.ariaLabel  = part;
+        field.spellcheck = false;
+        field.addEventListener("keydown", event => {
+            if (event.key == "Enter") {
+                event.preventDefault();
+            }
+        });
+        field.addEventListener("input", () => {
+            urlInputBox.value = changeParams(urlInputBox.value.trim(), params => {
+                let [, name, value] = params[index].match(/^([^=]*)(.*)$/);
+                if (part == "Name") {
+                    name = encodeURIComponent(field.value);
+                } else {
+                    value = "=" + encodeURIComponent(field.value);
+                }
+                // a fully empty param would vanish while it's being edited
+                params[index] = name + value || "=";
+            });
+            render(true);
+        });
+        return field;
     }
     
     /** @param {URLSearchParams} params */
@@ -153,20 +189,29 @@
         let list = el("dl", "lines mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40");
         for (const [index, [key, value]] of [...params].entries()) {
             list.append(el("div", "param",
-                el("dt", "value font-medium", key),
-                el("dd", "value", value, buildRemoveButton(index)),
+                el("dt", "min-w-0 font-medium", buildParamField(index, "Name", key)),
+                el("dd", "min-w-0", buildParamField(index, "Value", value), buildRemoveButton(index)),
             ));
         }
         return list;
     }
     
-    function render() {
+    // the rows stay in place, only their contents change
+    let cells = {};
+    for (const name of ["scheme", "host", "port", "path", "query", "fragment"]) {
+        cells[name] = el("div", "value min-h-5 break-all");
+        output.append(el("div", "row", el("dt", "label", name), el("dd", "min-w-0", cells[name])));
+    }
+    let paramsBox = el("div", "");
+    cells.query.after(paramsBox);
+    
+    /** @param {boolean} keepParams Leaves the param fields alone while one is being edited. */
+    function render(keepParams = false) {
         
         let input = urlInputBox.value.trim();
         let url   = URL.canParse(input) ? new URL(input) : null;
         
         urlError.textContent = input && !url ? "Not a valid URL" : "";
-        output.replaceChildren();
         
         let parts = {
             scheme   : url?.protocol,
@@ -192,16 +237,16 @@
                 content.href   = links[name];
                 content.target = "_blank";
             }
-            let cell = el("dd", "value min-h-5 break-all", content);
-            if (name == "query" && url?.searchParams.size) {
-                cell.append(buildParams(url.searchParams));
-            }
-            output.append(el("div", "row", el("dt", "label", name), cell));
+            cells[name].replaceChildren(content);
+        }
+        
+        if (!keepParams) {
+            paramsBox.replaceChildren(...(url?.searchParams.size ? [buildParams(url.searchParams)] : []));
         }
         
     }
     
-    urlInputBox.addEventListener("input", render);
+    urlInputBox.addEventListener("input", () => render());
     render();
     
 </script>
