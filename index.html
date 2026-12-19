@@ -33,22 +33,25 @@
         }
         @layer components {
             .row {
-                @apply grid gap-x-6 gap-y-1 px-5 py-2 sm:grid-cols-[5rem_minmax(0,1fr)];
+                @apply grid gap-x-6 gap-y-1 px-5 py-2 sm:py-1 sm:grid-cols-[5rem_minmax(0,1fr)];
             }
             .param {
                 @apply grid gap-x-2 gap-y-1 break-normal relative border-b border-zinc-200 dark:border-zinc-700 py-2 pl-2 pr-11 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
             }
             .field {
-                @apply block w-full resize-none rounded-md border border-zinc-300 bg-white px-2 py-1 outline-none transition-colors [field-sizing:content] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus:border-blue-400;
+                @apply block w-full resize-none rounded-md border border-zinc-300 bg-white px-2 py-1 outline-none transition-colors [field-sizing:content] disabled:opacity-40 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus:border-blue-400;
             }
             .label {
-                @apply text-zinc-500 dark:text-zinc-400;
+                @apply text-zinc-500 sm:py-[5px] dark:text-zinc-400;
             }
             .value {
                 @apply min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere];
             }
-            .link {
-                @apply rounded text-blue-600 hover:underline active:text-blue-800 dark:text-blue-400 dark:active:text-blue-300;
+            .open {
+                @apply absolute right-0 top-0 flex size-[1.875rem] items-center justify-center rounded-md text-blue-600 outline-none transition-colors hover:bg-blue-100 focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:text-blue-400 dark:hover:bg-blue-400/20;
+            }
+            .open:not([href]) {
+                @apply pointer-events-none opacity-40;
             }
             .lines {
                 @apply divide-y divide-zinc-200 dark:divide-zinc-700;
@@ -119,16 +122,62 @@
     }
     
     /**
-     * Changes the query params inside the URL text, leaving the rest as typed.
-     * @param {string} text
-     * @param {(params: string[]) => void} change Gets the raw "name=value" parts, in the same
-     *     order as URLSearchParams, which skips empty ones ("a&&b").
+     * The URL text cut into pieces, as typed. Null when the text isn't a valid URL.
+     * Editing a field changes only its own piece.
      */
-    function changeParams(text, change) {
-        let [, base, query, hash] = text.replace(/[\t\r\n]/g, "").match(/^([^?#]*)\??([^#]*)(.*)$/);
-        let params = query.split("&").filter(Boolean);
+    let parts = null;
+    
+    /** The last pieces that made a valid URL. */
+    let validParts = null;
+    
+    /** These always have a host, and "https:/a" or "https:\\a" mean the same as "https://a". */
+    const HOST_REQUIRED = /^(https?|wss?|ftp)$/i;
+    
+    /** @param {string} text A valid URL */
+    function splitUrl(text) {
+        text = text.replace(/[\t\r\n]/g, "");
+        let scheme  = text.slice(0, text.indexOf(":"));
+        let pattern = HOST_REQUIRED.test(scheme)
+            ? /^([\/\\]*)([^\/\\?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/
+            : /^(?:(\/\/)([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/;
+        let [, slashes = "", authority = "", path, query = "", fragment = ""] = text.slice(scheme.length + 1).match(pattern);
+        let [, login = "", host, port = ""] = authority.match(/^(.*@)?(\[.*\]|[^:]*):?(.*)$/);
+        return { scheme, slashes, login, host, port, path, query, fragment };
+    }
+    
+    function joinUrl({ scheme, slashes, login, host, port, path, query, fragment }) {
+        if (host || port) {
+            slashes ||= "//";
+        }
+        if (slashes && path && !/^[\/\\]/.test(path)) {
+            path = "/" + path;
+        }
+        return scheme + ":" + slashes + login + host + (port && ":" + port) + path + query + fragment;
+    }
+    
+    /** @param {(params: string[]) => void} change Gets the raw "name=value" parts, in the same
+     *      order as URLSearchParams, which skips empty ones ("a&&b"). */
+    function changeParams(change) {
+        let params = parts.query.slice(1).split("&").filter(Boolean);
         change(params);
-        return base + (params.length ? "?" + params.join("&") : "") + hash;
+        parts.query = params.length ? "?" + params.join("&") : "";
+    }
+    
+    /** Encodes what would otherwise spill into another part of the URL. */
+    let encoders = {
+        scheme   : text => encodeChars(text.replace(/:\/*$/, ""), /[^a-z0-9+.-]/giu),
+        host     : text => encodeChars(text, text.startsWith("[") ? /[\/\\?#@\s]/g : /[:\/\\?#@\s]/g),
+        port     : text => encodeChars(text, /\D/gu),
+        path     : text => encodeChars(text, /[?#\s]/g),
+        fragment : text => text && "#" + encodeChars(text.replace(/^#/, ""), /\s/g),
+    };
+    
+    /**
+     * @param {string} text
+     * @param {RegExp} chars
+     */
+    function encodeChars(text, chars) {
+        return text.replace(chars, encodeURIComponent);
     }
     
     /** Replaces the input's text like typing would, so Ctrl+Z works. Triggers "input". */
@@ -147,9 +196,33 @@
         button.title = "Remove";
         button.innerHTML = `<svg class="size-7 rounded-md p-1.5 transition-colors group-hover:bg-red-100 dark:group-hover:bg-red-400/20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
         button.addEventListener("click", () => {
-            replaceInput(changeParams(urlInputBox.value.trim(), params => params.splice(index, 1)));
+            changeParams(params => params.splice(index, 1));
+            replaceInput(joinUrl(parts));
         });
         return button;
+    }
+    
+    /**
+     * @param {string} label
+     * @param {(text: string) => void} onInput
+     */
+    function buildField(label, onInput) {
+        let field = el("textarea", "field value");
+        field.rows           = 1;
+        field.ariaLabel      = label;
+        field.spellcheck     = false;
+        field.autocapitalize = "off";
+        field.addEventListener("keydown", event => {
+            if (event.key == "Enter") {
+                event.preventDefault();
+            }
+        });
+        field.addEventListener("input", () => {
+            onInput(field.value);
+            urlInputBox.value = joinUrl(parts);
+            refresh();
+        });
+        return field;
     }
     
     /**
@@ -158,29 +231,19 @@
      * @param {string} text
      */
     function buildParamField(index, part, text) {
-        let field = el("textarea", "field value");
-        field.rows       = 1;
-        field.value      = text;
-        field.ariaLabel  = part;
-        field.spellcheck = false;
-        field.addEventListener("keydown", event => {
-            if (event.key == "Enter") {
-                event.preventDefault();
-            }
-        });
-        field.addEventListener("input", () => {
-            urlInputBox.value = changeParams(urlInputBox.value.trim(), params => {
+        let field = buildField(part, text => {
+            changeParams(params => {
                 let [, name, value] = params[index].match(/^([^=]*)(.*)$/);
                 if (part == "Name") {
-                    name = encodeURIComponent(field.value);
+                    name = encodeURIComponent(text);
                 } else {
-                    value = "=" + encodeURIComponent(field.value);
+                    value = "=" + encodeURIComponent(text);
                 }
                 // a fully empty param would vanish while it's being edited
                 params[index] = name + value || "=";
             });
-            render(true);
         });
+        field.value = text;
         return field;
     }
     
@@ -201,67 +264,118 @@
         button.type = "button";
         button.innerHTML = `<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add param`;
         button.addEventListener("click", () => {
-            urlInputBox.value = changeParams(urlInputBox.value.trim(), params => params.push("="));
+            changeParams(params => params.push("="));
+            urlInputBox.value = joinUrl(parts);
             render();
             paramsList.lastElementChild.querySelector("textarea").focus();
         });
         return button;
     }
     
-    // the rows stay in place, only their contents change
-    let cells = {};
+    /** @type {Record<string, HTMLTextAreaElement>} */
+    let fields = {};
+    /** @type {Record<string, HTMLAnchorElement>} */
+    let openLinks = {};
+    let queryText = el("div", "value min-h-5 break-all sm:py-[5px]");
+    
     for (const name of ["scheme", "host", "port", "path", "query", "fragment"]) {
-        cells[name] = el("div", "value min-h-5 break-all");
-        output.append(el("div", "row", el("dt", "label", name), el("dd", "min-w-0", cells[name])));
+        let cell = el("dd", "relative min-w-0 pr-9");
+        if (name == "query") {
+            cell.append(queryText);
+        } else {
+            fields[name] = buildField(name, text => {
+                parts[name] = encoders[name](text);
+            });
+            fields[name].addEventListener("blur", tidyFields);
+            cell.append(fields[name]);
+        }
+        if (name != "scheme" && name != "port") {
+            openLinks[name] = el("a", "open");
+            openLinks[name].target = "_blank";
+            openLinks[name].title  = "Open";
+            openLinks[name].innerHTML = `<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>`;
+            cell.append(openLinks[name]);
+        }
+        output.append(el("div", "row", el("dt", "label", name), cell));
     }
+    
     let paramsList = el("dl", "");
     let addButton  = buildAddButton();
-    cells.query.after(el("div", "mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40", paramsList, addButton));
+    queryText.after(el("div", "-mr-9 mb-1 mt-2 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40", paramsList, addButton));
     
-    /** @param {boolean} keepParams Leaves the param fields alone while one is being edited. */
-    function render(keepParams = false) {
-        
-        let input = urlInputBox.value.trim();
-        let url   = URL.canParse(input) ? new URL(input) : null;
-        
-        urlError.textContent = input && !url ? "Not a valid URL" : "";
-        
-        let parts = {
-            scheme   : url?.protocol,
-            host     : url?.host,
-            port     : url?.port,
-            path     : url?.pathname,
-            query    : url?.search,
-            fragment : url?.hash,
-        };
-        
-        let links = {};
-        if (["http:", "https:"].includes(url?.protocol)) {
-            links.host     = url.origin;
-            links.path     = url.origin + url.pathname;
-            links.query    = url.origin + url.pathname + url.search;
-            links.fragment = url.href;
+    function getUrl() {
+        let text = urlInputBox.value.trim();
+        // without a host, the browser would take the path's first folder as the host
+        if (!URL.canParse(text) || (parts && HOST_REQUIRED.test(parts.scheme) && !parts.host)) {
+            return null;
         }
-        
-        for (const [name, value] of Object.entries(parts)) {
-            let content = value ?? "";
-            if (value && links[name]) {
-                content = el("a", "link -my-2 inline-block py-2", value);
-                content.href   = links[name];
-                content.target = "_blank";
-            }
-            cells[name].replaceChildren(content);
-        }
-        
-        addButton.disabled = !url;
-        if (!keepParams) {
-            let params = [...(url?.searchParams ?? [])];
-            paramsList.replaceChildren(...params.map(([name, value], index) => buildParam(index, name, value)));
-        }
-        
+        return new URL(text);
     }
     
-    urlInputBox.addEventListener("input", () => render());
+    /** Updates everything except the fields, so the one being edited is left alone. */
+    function refresh() {
+        let url = getUrl();
+        if (url) {
+            validParts = { ...parts };
+        }
+        
+        urlError.textContent  = urlInputBox.value.trim() && !url ? "Not a valid URL" : "";
+        queryText.textContent = url?.search ?? "";
+        addButton.disabled    = !url;
+        
+        let isWeb = ["http:", "https:"].includes(url?.protocol);
+        let links = {
+            host     : isWeb && url.origin,
+            path     : isWeb && url.origin + url.pathname,
+            query    : isWeb && url.search && url.origin + url.pathname + url.search,
+            fragment : isWeb && url.hash && url.href,
+        };
+        for (const [name, href] of Object.entries(links)) {
+            if (href) {
+                openLinks[name].href = href;
+            } else {
+                openLinks[name].removeAttribute("href");
+            }
+        }
+    }
+    
+    /** Shows the URL's parts the way the browser reads them. */
+    function fillFields() {
+        let url    = getUrl();
+        let values = {
+            scheme   : url?.protocol.slice(0, -1),
+            host     : url?.hostname,
+            port     : url?.port,
+            path     : url?.pathname,
+            fragment : url?.hash.slice(1),
+        };
+        for (const [name, value] of Object.entries(values)) {
+            fields[name].disabled = !url;
+            fields[name].value    = value ?? "";
+        }
+    }
+    
+    /** When leaving a field: goes back to the last valid URL if the edit broke it. */
+    function tidyFields() {
+        if (parts && !getUrl()) {
+            parts = { ...validParts };
+            urlInputBox.value = joinUrl(parts);
+            refresh();
+        }
+        fillFields();
+    }
+    
+    /** Reads the URL from the input. */
+    function render() {
+        let text = urlInputBox.value.trim();
+        parts = URL.canParse(text) ? splitUrl(text) : null;
+        refresh();
+        fillFields();
+        let params = [...(getUrl()?.searchParams ?? [])];
+        paramsList.replaceChildren(...params.map(([name, value], index) => buildParam(index, name, value)));
+    }
+    
+    urlInputBox.addEventListener("input", render);
     render();
     
 </script>

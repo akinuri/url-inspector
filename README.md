@@ -5,8 +5,8 @@ I often work with URLs, and having to inspect them manually (in a text editor or
 I thought it'd be a good idea to view and modify the components of a URL visually.
 
 - Splits a URL into scheme, host, port, path, query and fragment
-- Query params are decoded, and can be added, edited or removed
-- Host, path, query and fragment link to the URL up to that point
+- Every part can be edited, and query params can be added or removed
+- Open the URL up to any part: host, path, query or fragment
 - Light and dark theme
 
 ## Setup
