@@ -39,7 +39,7 @@
                 @apply grid gap-x-6 gap-y-1 px-5 py-3 sm:grid-cols-[5rem_minmax(0,1fr)];
             }
             .param {
-                @apply grid gap-x-6 gap-y-0.5 px-4 py-2 break-normal sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
+                @apply grid gap-x-6 gap-y-0.5 break-normal relative py-2 pl-4 pr-12 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
             }
             .label {
                 @apply text-zinc-500 dark:text-zinc-400;
@@ -132,13 +132,46 @@
         return element;
     }
     
+    /**
+     * Cuts one query param out of the URL text, leaving the rest as typed.
+     * @param {string} text
+     * @param {number} index Position in URLSearchParams, which skips empty parts ("a&&b").
+     */
+    function withoutParam(text, index) {
+        let [, base, query, hash] = text.replace(/[\t\r\n]/g, "").match(/^([^?#]*)\??([^#]*)(.*)$/);
+        let params = query.split("&").filter(Boolean);
+        params.splice(index, 1);
+        return base + (params.length ? "?" + params.join("&") : "") + hash;
+    }
+    
+    /** Replaces the input's text like typing would, so Ctrl+Z works. Triggers "input". */
+    function replaceInput(text) {
+        let { scrollX, scrollY } = window;
+        urlInputBox.focus({ preventScroll: true });
+        urlInputBox.select();
+        document.execCommand("insertText", false, text);
+        window.scrollTo(scrollX, scrollY);
+    }
+    
+    /** @param {number} index */
+    function buildRemoveButton(index) {
+        let button = el("button", "group absolute right-1 top-0 flex size-9 items-center justify-center rounded-lg text-red-500 outline-none transition-colors hover:text-red-700 focus-visible:ring-4 focus-visible:ring-blue-500/40 dark:text-red-400 dark:hover:text-red-300");
+        button.type = "button";
+        button.title = "Remove";
+        button.innerHTML = `<svg class="size-7 rounded-md p-1.5 transition-colors group-hover:bg-red-100 dark:group-hover:bg-red-400/20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
+        button.addEventListener("click", () => {
+            replaceInput(withoutParam(urlInputBox.value.trim(), index));
+        });
+        return button;
+    }
+    
     /** @param {URLSearchParams} params */
     function buildParams(params) {
         let list = el("dl", "lines mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40");
-        for (const [key, value] of params) {
+        for (const [index, [key, value]] of [...params].entries()) {
             list.append(el("div", "param",
                 el("dt", "value font-medium", key),
-                el("dd", "value", value),
+                el("dd", "value", value, buildRemoveButton(index)),
             ));
         }
         return list;
