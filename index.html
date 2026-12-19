@@ -4,145 +4,136 @@
     <meta charset="utf-8">
     <title>URL Inspector</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark">
     <script src="https://cdn.tailwindcss.com"></script>
     <style type="text/tailwindcss">
-        @layer utilities {
-            .cell-px-2 :is(th, td) {
-                @apply px-2;
+        [hidden] {
+            display: none !important;
+        }
+        @layer components {
+            .row {
+                @apply grid gap-x-6 gap-y-1 px-5 py-3 sm:grid-cols-[5rem_minmax(0,1fr)];
             }
-            .cell-py-1 :is(th, td) {
-                @apply py-1;
+            .param {
+                @apply grid gap-x-6 gap-y-0.5 px-4 py-2 break-normal sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)];
             }
-            .cell-border :is(th, td) {
-                @apply border;
+            .label {
+                @apply text-zinc-500 dark:text-zinc-400;
             }
-            .cell-border-zinc-300 :is(th, td) {
-                @apply border-zinc-300;
+            .value {
+                @apply min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere];
+            }
+            .lines {
+                @apply divide-y divide-zinc-200 dark:divide-zinc-700;
             }
         }
     </style>
 </head>
-<body class="bg-zinc-100 p-8">
+<body class="min-h-screen bg-zinc-100 px-4 py-10 text-zinc-900 antialiased sm:px-8 sm:py-16 dark:bg-zinc-900 dark:text-zinc-100">
 
-<div class="flex flex-col gap-4 w-fit">
+<main class="mx-auto max-w-3xl">
     
-    <textarea 
+    <h1 class="mb-5 text-2xl font-semibold tracking-tight">URL Inspector</h1>
+    
+    <textarea
         id="url-input"
-        class="border border-zinc-300 rounded px-2 py-1 min-w-[50rem] resize"
+        class="block min-h-[3.25rem] w-full resize-y rounded-xl border border-zinc-300 bg-white px-4 py-3 shadow-sm outline-none transition-colors break-all placeholder:text-zinc-500 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+        rows="3"
         placeholder="Enter a URL"
+        aria-label="URL"
+        spellcheck="false"
+        autocapitalize="off"
         ></textarea>
     
-    <a
-        id="url-link"
-        href=""
-        target="_blank"
-        class="block w-fit text-blue-600 hover:underline active:text-blue-800"
-        ></a>
+    <!-- fixed height, so the results don't move when the link or error appears -->
+    <div class="my-2 flex h-10 items-center px-1 text-sm">
+        <a
+            id="url-link"
+            target="_blank"
+            class="flex min-w-0 items-center gap-1.5 rounded py-2 text-blue-600 hover:underline active:text-blue-800 dark:text-blue-400 dark:active:text-blue-300"
+            hidden
+            >
+            <span id="url-link-text" class="truncate"></span>
+            <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+        </a>
+        <p id="url-error" class="text-red-600 dark:text-red-400" role="status"></p>
+    </div>
     
-    <table
-        id="output-table"
-        class="bg-white cell-px-2 cell-py-1 cell-border cell-border-zinc-300 text-sm w-fit"
-        ></table>
+    <dl
+        id="output"
+        class="lines overflow-hidden rounded-xl border border-zinc-200 bg-white text-sm shadow-sm dark:border-zinc-700 dark:bg-zinc-800"
+        hidden
+        ></dl>
     
-</div>
+</main>
 
 <script>
     
     let urlInputBox = document.querySelector("#url-input");
     let urlLink     = document.querySelector("#url-link");
-    let outputTable = document.querySelector("#output-table");
+    let urlLinkText = document.querySelector("#url-link-text");
+    let urlError    = document.querySelector("#url-error");
+    let output      = document.querySelector("#output");
+    
+    /**
+     * @param {string} tag
+     * @param {string} className
+     * @param {...(Node|string)} children Strings are added as text, never parsed as HTML.
+     */
+    function el(tag, className, ...children) {
+        let element = document.createElement(tag);
+        element.className = className;
+        element.append(...children);
+        return element;
+    }
+    
+    /** @param {URLSearchParams} params */
+    function buildParams(params) {
+        let list = el("dl", "lines mt-3 mb-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/40");
+        for (const [key, value] of params) {
+            list.append(el("div", "param",
+                el("dt", "value font-medium", key),
+                el("dd", "value", value),
+            ));
+        }
+        return list;
+    }
     
     urlInputBox.addEventListener("input", () => {
         
-        urlLink.href = urlInputBox.value;
-        urlLink.textContent = urlInputBox.value;
+        let input = urlInputBox.value.trim();
+        let url   = URL.canParse(input) ? new URL(input) : null;
         
-        outputTable.innerHTML = "";
+        urlLink.hidden = !url;
+        output.hidden  = !url;
+        urlError.textContent = input && !url ? "Not a valid URL" : "";
+        output.replaceChildren();
         
-        if (urlInputBox.value.length == 0) {
+        if (!url) {
             return;
         }
         
-        let url = new URL(urlInputBox.value);
-        console.log(url);
+        urlLink.href = input;
+        urlLinkText.textContent = input;
         
-        if ("protocol" in url) {
-            outputTable.innerHTML += `
-                <tr>
-                    <td style="padding-right: 1em"><strong>scheme</strong></td>
-                    <td>${url.protocol}</td>
-                </tr>
-            `;
-        }
+        let parts = {
+            scheme   : url.protocol,
+            host     : url.host,
+            port     : url.port,
+            path     : url.pathname,
+            query    : url.search,
+            fragment : url.hash,
+        };
         
-        if ("host" in url) {
-            outputTable.innerHTML += `
-                <tr>
-                    <td style="padding-right: 1em"><strong>host</strong></td>
-                    <td>${url.host}</td>
-                </tr>
-            `;
-        }
-        
-        // if ("hostname" in url) {
-        //     outputTable.innerHTML += `
-        //         <tr>
-        //             <td style="padding-right: 1em"><strong>hostname</strong></td>
-        //             <td>${url.hostname}</td>
-        //         </tr>
-        //     `;
-        // }
-        
-        if ("port" in url && url.port) {
-            outputTable.innerHTML += `
-                <tr>
-                    <td style="padding-right: 1em"><strong>port</strong></td>
-                    <td>${url.port}</td>
-                </tr>
-            `;
-        }
-        
-        if ("pathname" in url && url.pathname) {
-            outputTable.innerHTML += `
-                <tr>
-                    <td style="padding-right: 1em"><strong>path</strong></td>
-                    <td>${url.pathname}</td>
-                </tr>
-            `;
-        }
-        
-        if ("search" in url && url.search) {
-            let paramsTable = ``;
-            if (url.searchParams.size) {
-                paramsTable = document.createElement("table");
-                paramsTable.style.marginTop = "1em";
-                for (const [key, value] of url.searchParams) {
-                    paramsTable.innerHTML += `
-                        <tr>
-                            <td><strong>${key}</strong></td>
-                            <td>${value}</td>
-                        </tr>
-                    `;
-                }
+        for (const [name, value] of Object.entries(parts)) {
+            if (!value) {
+                continue;
             }
-            outputTable.innerHTML += `
-                <tr>
-                    <td class="align-top"><strong>query</strong></td>
-                    <td class="!pb-2">
-                        ${url.search}
-                        ${paramsTable.outerHTML}
-                    </td>
-                </tr>
-            `;
-        }
-        
-        if ("hash" in url && url.hash) {
-            outputTable.innerHTML += `
-                <tr>
-                    <td><strong>fragment</strong></td>
-                    <td>${url.hash}</td>
-                </tr>
-            `;
+            let cell = el("dd", "value break-all", value);
+            if (name == "query" && url.searchParams.size) {
+                cell.append(buildParams(url.searchParams));
+            }
+            output.append(el("div", "row", el("dt", "label", name), cell));
         }
         
     });
