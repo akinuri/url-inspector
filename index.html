@@ -47,6 +47,9 @@
             .value {
                 @apply min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere];
             }
+            .link {
+                @apply rounded text-blue-600 hover:underline active:text-blue-800 dark:text-blue-400 dark:active:text-blue-300;
+            }
             .lines {
                 @apply divide-y divide-zinc-200 dark:divide-zinc-700;
             }
@@ -85,7 +88,7 @@
         <a
             id="url-link"
             target="_blank"
-            class="flex min-w-0 items-center gap-1.5 rounded py-2 text-blue-600 hover:underline active:text-blue-800 dark:text-blue-400 dark:active:text-blue-300"
+            class="link flex min-w-0 items-center gap-1.5 py-2"
             hidden
             >
             <span id="url-link-text" class="truncate"></span>
@@ -167,11 +170,23 @@
             fragment : url.hash,
         };
         
+        let links = {};
+        if (["http:", "https:"].includes(url.protocol)) {
+            links.host = url.origin;
+            links.path = url.origin + url.pathname;
+        }
+        
         for (const [name, value] of Object.entries(parts)) {
             if (!value) {
                 continue;
             }
-            let cell = el("dd", "value break-all", value);
+            let content = value;
+            if (links[name]) {
+                content = el("a", "link -my-2 inline-block py-2", value);
+                content.href   = links[name];
+                content.target = "_blank";
+            }
+            let cell = el("dd", "value break-all", content);
             if (name == "query" && url.searchParams.size) {
                 cell.append(buildParams(url.searchParams));
             }
